@@ -6,7 +6,8 @@ import sys
 import os
 import pickle
 import argparse
-from scipy.stats import ttest_ind
+import random
+from scipy.stats import ttest_rel
 
 # Add LXR directory to path for imports
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'LXR')))
@@ -19,9 +20,8 @@ DATASET_CONFIGS = {
         'test_data_path': 'datasets/lxr-CE/ML1M/test_data_ML1M.csv',
         'vae_checkpoint_path': 'checkpoints/recommenders/VAE/VAE_ML1M_4_28_128newbest.pt',
         'diffusion_model_path': 'checkpoints/diffusionModels/diffusion_transformer_ml1m_best.pth',
-        'results_file': 'checkpoints/embeddings/user_embeddings_ml1m.npy',
         'user_history_dim': 3381,
-        'timesteps': 50,
+        'inference_steps': 50,
         'guidance_lambda': 3.0,
         'model_type': 'transformer',
         'model_config': {
@@ -36,9 +36,8 @@ DATASET_CONFIGS = {
         'test_data_path': 'datasets/lxr-CE/Pinterest/test_data_Pinterest.csv',
         'vae_checkpoint_path': 'checkpoints/recommenders/VAE/VAE_Pinterest_8_12_128newbest.pt',
         'diffusion_model_path': 'checkpoints/diffusionModels/diffusion_transformer_pinterest_best_aug14_loss052.pth',
-        'results_file': 'checkpoints/embeddings/user_embeddings_pinterest.npyl',
         'user_history_dim': 9362,
-        'timesteps': 30,
+        'inference_steps': 30,
         'guidance_lambda': 2.0,
         'model_type': 'transformer',
         'model_config': {
@@ -53,9 +52,8 @@ DATASET_CONFIGS = {
         'test_data_path': 'datasets/lxr-CE/Yahoo/test_data_Yahoo.csv',
         'vae_checkpoint_path': 'checkpoints/recommenders/VAE/VAE_Yahoo_0_32_256newbest.pt',
         'diffusion_model_path': 'checkpoints/diffusionModels/diffusion_transformer_yahoo_best.pth',
-        'results_file': 'embedding_diffusion_eval_results_yahoo.pkl',
         'user_history_dim': 4604,
-        'timesteps': 100,
+        'inference_steps': 100,
         'guidance_lambda': 2.5,
         'model_type': 'transformer',
         'model_config': {
@@ -72,6 +70,7 @@ DATASET_CONFIGS = {
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 EMBEDDING_DIM = 256  # Latent dimension of VAE
 NUM_BINS = 10  # Number of bins for evaluation (10% increments)
+TRAINING_TIMESTEPS = 1000
 
 # VAE config (should match training)
 VAE_config = {
@@ -105,18 +104,8 @@ def compute_mean_std_from_per_user(per_user_metrics):
             stds_by_bin[metric_name] = np.zeros(values.shape[1])
     return means_by_bin, stds_by_bin
 
-def compute_welch_ttest(method_per_user_metrics, baseline_per_user_metrics):
-    """
-    Compute Welch's t-test (independent two-sample) per metric and bin.
-    Args:
-        method_per_user_metrics: dict[str, np.ndarray], each (n_users_method, n_bins)
-        baseline_per_user_metrics: dict[str, np.ndarray], each (n_users_baseline, n_bins)
-    Returns:
-        dict: metric -> {'t_stat_by_bin': np.ndarray, 'p_value_by_bin': np.ndarray,
-                         'mean_diff_by_bin': np.ndarray, 'cohen_d_by_bin': np.ndarray,
-                         't_stat_overall': float, 'p_value_overall': float,
-                         'mean_diff_overall': float, 'cohen_d_overall': float}
-    """
+def compute_paired_ttest(method_per_user_metrics, baseline_per_user_metrics):
+    """Compare per-user metric arrays from evaluations of the same users."""
     stats_results = {}
     for metric_name in METRIC_NAMES:
         if metric_name not in method_per_user_metrics or metric_name not in baseline_per_user_metrics:
@@ -127,8 +116,11 @@ def compute_welch_ttest(method_per_user_metrics, baseline_per_user_metrics):
 
         if method_vals.ndim != 2 or baseline_vals.ndim != 2:
             continue
-        if method_vals.shape[1] != baseline_vals.shape[1]:
-            continue
+        if method_vals.shape != baseline_vals.shape:
+            raise ValueError(
+                f"Paired results for {metric_name} must have matching shapes; "
+                f"got {method_vals.shape} and {baseline_vals.shape}."
+            )
 
         n_bins = method_vals.shape[1]
         t_stat_by_bin = np.zeros(n_bins)
@@ -136,36 +128,32 @@ def compute_welch_ttest(method_per_user_metrics, baseline_per_user_metrics):
         mean_diff_by_bin = np.zeros(n_bins)
         cohen_d_by_bin = np.zeros(n_bins)
 
-        for j in range(n_bins):
-            method_j = method_vals[:, j]
-            baseline_j = baseline_vals[:, j]
-            t_stat, p_value = ttest_ind(
-                method_j,
-                baseline_j,
-                equal_var=False,
-                nan_policy='omit'
-            )
-            t_stat_by_bin[j] = t_stat if np.isfinite(t_stat) else 0.0
-            p_value_by_bin[j] = p_value if np.isfinite(p_value) else 1.0
+        differences = method_vals - baseline_vals
+        t_stats, p_values = ttest_rel(method_vals, baseline_vals, axis=0, nan_policy='omit')
+        t_stat_by_bin[:] = np.where(np.isfinite(t_stats), t_stats, 0.0)
+        p_value_by_bin[:] = np.where(np.isfinite(p_values), p_values, 1.0)
 
-            mean_diff = np.nanmean(method_j) - np.nanmean(baseline_j)
-            pooled_std = np.sqrt((np.nanvar(method_j, ddof=1) + np.nanvar(baseline_j, ddof=1)) / 2.0)
-            cohen_d = mean_diff / pooled_std if np.isfinite(pooled_std) and pooled_std > 0 else 0.0
+        for j in range(n_bins):
+            mean_diff = np.nanmean(differences[:, j])
+            std_diff = np.nanstd(differences[:, j], ddof=1)
+            cohen_d = mean_diff / std_diff if np.isfinite(std_diff) and std_diff > 0 else 0.0
             mean_diff_by_bin[j] = float(mean_diff) if np.isfinite(mean_diff) else 0.0
             cohen_d_by_bin[j] = float(cohen_d) if np.isfinite(cohen_d) else 0.0
 
         method_overall = np.mean(method_vals, axis=1)
         baseline_overall = np.mean(baseline_vals, axis=1)
-        t_stat_overall, p_value_overall = ttest_ind(
-            method_overall,
-            baseline_overall,
-            equal_var=False,
-            nan_policy='omit'
+        overall_differences = method_overall - baseline_overall
+        t_stat_overall, p_value_overall = ttest_rel(
+            method_overall, baseline_overall, nan_policy='omit'
         )
 
         mean_diff_overall = np.nanmean(method_overall) - np.nanmean(baseline_overall)
-        pooled_std_overall = np.sqrt((np.nanvar(method_overall, ddof=1) + np.nanvar(baseline_overall, ddof=1)) / 2.0)
-        cohen_d_overall = mean_diff_overall / pooled_std_overall if np.isfinite(pooled_std_overall) and pooled_std_overall > 0 else 0.0
+        std_diff_overall = np.nanstd(overall_differences, ddof=1)
+        cohen_d_overall = (
+            mean_diff_overall / std_diff_overall
+            if np.isfinite(std_diff_overall) and std_diff_overall > 0
+            else 0.0
+        )
 
         stats_results[metric_name] = {
             't_stat_by_bin': t_stat_by_bin,
@@ -180,28 +168,44 @@ def compute_welch_ttest(method_per_user_metrics, baseline_per_user_metrics):
 
     return stats_results
 
-def load_per_user_metrics_from_results(results_path):
-    """
-    Load per-user metrics from a saved results pickle.
-    Expected format: {'per_user_metrics': {metric_name: np.ndarray (num_users, num_bins+1), ...}}
-    """
+def load_evaluation_results(results_path):
+    """Load saved per-user evaluation results and their user IDs."""
     with open(results_path, 'rb') as f:
-        baseline_results = pickle.load(f)
+        results = pickle.load(f)
 
-    if not isinstance(baseline_results, dict):
-        raise ValueError("Baseline results file must contain a dictionary.")
+    if not isinstance(results, dict):
+        raise ValueError("Results file must contain a dictionary.")
 
-    if 'per_user_metrics' not in baseline_results:
+    if 'per_user_metrics' not in results:
         raise ValueError(
-            "Baseline results file does not contain 'per_user_metrics'. "
-            "Re-run baseline evaluation with this updated script first."
+            "Results file does not contain 'per_user_metrics'. "
+            "Re-run the evaluation with this version of the script."
         )
 
-    baseline_per_user_metrics = baseline_results['per_user_metrics']
-    if not isinstance(baseline_per_user_metrics, dict):
-        raise ValueError("'per_user_metrics' must be a dictionary.")
+    if 'user_ids' not in results:
+        raise ValueError(
+            "Results file does not contain 'user_ids'; rerun the baseline so "
+            "paired comparisons can verify that the same users were evaluated."
+        )
 
-    return baseline_per_user_metrics
+    return results
+
+def get_respaced_timesteps(training_timesteps, inference_steps):
+    """Select descending training-timestep indices spanning the full schedule."""
+    if training_timesteps < 1:
+        raise ValueError("training_timesteps must be positive.")
+    if inference_steps < 1 or inference_steps > training_timesteps:
+        raise ValueError(
+            "inference_steps must be between 1 and training_timesteps "
+            f"(got {inference_steps} and {training_timesteps})."
+        )
+    return torch.linspace(
+        training_timesteps - 1, 0, steps=inference_steps
+    ).round().to(torch.int64).tolist()
+
+def apply_guidance(noise_prediction, preference_gradient, guidance_lambda):
+    """Apply the guidance scale once to the preference gradient."""
+    return noise_prediction - guidance_lambda * preference_gradient
 
 def create_diffusion_model(model_type, model_config):
     """
@@ -334,7 +338,15 @@ def recommender_run(user_tensor, recommender, item_tensor, item_id):
         scores = recommender(user_tensor.unsqueeze(0)).squeeze(0)
         return scores[item_id]
 
-def sample_counterfactual_integrated_guidance(orig_embedding, orig_profile, vae, diffusion, guidance_lambda, timesteps):
+def sample_counterfactual_integrated_guidance(
+    orig_embedding,
+    orig_profile,
+    vae,
+    diffusion,
+    guidance_lambda,
+    timestep_indices,
+    alphas_cumprod
+):
     """
     Generate counterfactual embedding with guidance integrated into the diffusion process.
     This approach modifies the noise prediction to incorporate guidance directly.
@@ -345,53 +357,70 @@ def sample_counterfactual_integrated_guidance(orig_embedding, orig_profile, vae,
         vae: VAE model
         diffusion: Diffusion model
         guidance_lambda: float
-        timesteps: int
+        timestep_indices: descending indices into the trained diffusion schedule
+        alphas_cumprod: cumulative alpha values from the trained schedule
     Returns:
         torch.Tensor: counterfactual embedding (EMBEDDING_DIM,)
     """
     x = orig_embedding.clone().detach().unsqueeze(0)
     
-    for t in reversed(range(timesteps)):
+    for step_index, t in enumerate(timestep_indices):
+        previous_t = (
+            timestep_indices[step_index + 1]
+            if step_index + 1 < len(timestep_indices)
+            else -1
+        )
         t_tensor = torch.full((1,), t, dtype=torch.long, device=DEVICE)
         
         # Get base noise prediction
         with torch.no_grad():
             base_noise_pred = diffusion(x, t_tensor)
         
-        # Apply guidance by modifying the noise prediction
-        x.requires_grad_(True)
-        
-        # Get current preferences
-        cf_preferences = decode_embedding(x.squeeze(0), vae)
-        user_items = torch.where(orig_profile == 1)[0]
-        
-        # Find top-1 recommendation (excluding user items)
-        cf_preferences_masked = cf_preferences.clone()
-        cf_preferences_masked[user_items] = float('-inf')
-        top1_idx = torch.argmax(cf_preferences_masked)
-        
-        # Create guidance loss
-        guidance_loss = guidance_lambda * cf_preferences[top1_idx]
-        
-        # Compute gradient with respect to the embedding
-        grad = torch.autograd.grad(guidance_loss, x)[0]
-        
-        # Modify noise prediction to incorporate guidance
-        # This is the key insight: we modify the noise prediction, not the embedding directly
-        guided_noise_pred = base_noise_pred - guidance_lambda * grad
-        
-        # Apply the guided noise prediction
-        alpha_t = alphas[t]
-        alpha_cumprod_t = alphas_cumprod[t]
-        
-        if t > 0:
-            noise = torch.randn_like(x)
+        if guidance_lambda == 0:
+            guided_noise_pred = base_noise_pred
         else:
-            noise = torch.zeros_like(x)
-        
-        coef1 = 1.0 / torch.sqrt(alpha_t)
-        coef2 = (1.0 - alpha_t) / torch.sqrt(1.0 - alpha_cumprod_t)
-        x = coef1 * (x - coef2 * guided_noise_pred) + torch.sqrt(betas[t]) * noise
+            x.requires_grad_(True)
+            cf_preferences = decode_embedding(x.squeeze(0), vae)
+            user_items = torch.where(orig_profile == 1)[0]
+
+            cf_preferences_masked = cf_preferences.clone()
+            cf_preferences_masked[user_items] = float('-inf')
+            top1_idx = torch.argmax(cf_preferences_masked)
+            preference_gradient = torch.autograd.grad(
+                cf_preferences[top1_idx], x
+            )[0]
+            guided_noise_pred = apply_guidance(
+                base_noise_pred, preference_gradient, guidance_lambda
+            )
+
+        alpha_bar_t = alphas_cumprod[t]
+        alpha_bar_previous = (
+            alphas_cumprod[previous_t]
+            if previous_t >= 0
+            else torch.ones((), device=DEVICE, dtype=alphas_cumprod.dtype)
+        )
+        alpha_transition = alpha_bar_t / alpha_bar_previous
+        beta_transition = 1.0 - alpha_transition
+
+        predicted_x0 = (
+            x - torch.sqrt(1.0 - alpha_bar_t) * guided_noise_pred
+        ) / torch.sqrt(alpha_bar_t)
+        coef_x0 = (
+            torch.sqrt(alpha_bar_previous)
+            * beta_transition
+            / (1.0 - alpha_bar_t)
+        )
+        coef_xt = (
+            torch.sqrt(alpha_transition)
+            * (1.0 - alpha_bar_previous)
+            / (1.0 - alpha_bar_t)
+        )
+        x_previous_mean = coef_x0 * predicted_x0 + coef_xt * x
+
+        if previous_t >= 0:
+            x = x_previous_mean + torch.sqrt(beta_transition) * torch.randn_like(x)
+        else:
+            x = x_previous_mean
         x = x.detach()
         
     return x.squeeze(0)
@@ -507,32 +536,103 @@ def single_user_metrics_embedding_diffusion(user_vector, user_tensor, item_id, c
     
     return res
 
-def evaluate_embedding_diffusion(dataset_name, num_users=None, baseline_results_path=None, output_file=None):
+def evaluate_embedding_diffusion(
+    dataset_name,
+    num_users=None,
+    baseline_results_path=None,
+    output_file=None,
+    guidance_lambda=None,
+    inference_steps=None,
+    seed=0
+):
     """
     Main evaluation loop for a specific dataset.
     Args:
         dataset_name: Name of the dataset ('ml1m' or 'pinterest')
         num_users: Number of users to evaluate (None for all users)
         baseline_results_path: Optional path to baseline results for comparison
-        output_file: Optional custom output file path (defaults to config['results_file'])
+        output_file: Optional custom output file path
+        guidance_lambda: Optional guidance scale override
+        inference_steps: Optional number of sampling steps
+        seed: Random seed for reproducible sampling
     """
     if dataset_name not in DATASET_CONFIGS:
         raise ValueError(f"Dataset '{dataset_name}' not supported. Available datasets: {list(DATASET_CONFIGS.keys())}")
     
     config = DATASET_CONFIGS[dataset_name]
+    guidance_lambda = (
+        config['guidance_lambda'] if guidance_lambda is None else guidance_lambda
+    )
+    inference_steps = (
+        config['inference_steps'] if inference_steps is None else inference_steps
+    )
+    if not np.isfinite(guidance_lambda) or guidance_lambda < 0:
+        raise ValueError("guidance_lambda must be a finite, non-negative number.")
+    if seed < 0:
+        raise ValueError("seed must be non-negative.")
+    timestep_indices = get_respaced_timesteps(
+        TRAINING_TIMESTEPS, inference_steps
+    )
+    results_metadata = {
+        'dataset': dataset_name,
+        'guidance_lambda': guidance_lambda,
+        'training_timesteps': TRAINING_TIMESTEPS,
+        'inference_steps': inference_steps,
+        'sampling_timestep_indices': timestep_indices,
+        'seed': seed,
+        'vae_checkpoint_path': config['vae_checkpoint_path'],
+        'diffusion_model_path': config['diffusion_model_path']
+    }
+    if output_file is None:
+        save_path = Path('results/diffusion_sweeps') / (
+            f"{dataset_name}_lambda{guidance_lambda:g}_steps{inference_steps}_seed{seed}.pkl"
+        )
+    else:
+        save_path = Path(output_file)
+    if baseline_results_path is not None and Path(baseline_results_path).resolve() == save_path.resolve():
+        raise ValueError("output_file must not overwrite baseline_results_path.")
+
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
     
     print(f"Starting embedding diffusion evaluation for {dataset_name} dataset...")
     print(f"Test data path: {config['test_data_path']}")
     print(f"VAE checkpoint path: {config['vae_checkpoint_path']}")
     print(f"Diffusion model path: {config['diffusion_model_path']}")
     print(f"User history dimension: {config['user_history_dim']}")
-    print(f"Timesteps: {config['timesteps']}")
-    print(f"Guidance lambda: {config['guidance_lambda']}")
+    print(f"Training timesteps: {TRAINING_TIMESTEPS}")
+    print(f"Inference steps: {inference_steps}")
+    print(f"Guidance lambda: {guidance_lambda}")
+    print(f"Random seed: {seed}")
     
     # === Load test data ===
     test_users, user_indices = load_test_users(config['test_data_path'], config['user_history_dim'])
     if num_users is not None:
         test_users = test_users[:num_users]
+        user_indices = user_indices[:num_users]
+    baseline_results = None
+    if baseline_results_path is not None:
+        baseline_results = load_evaluation_results(baseline_results_path)
+        if not np.array_equal(user_indices, baseline_results['user_ids']):
+            raise ValueError(
+                "Paired comparison requires the exact same users in the same order. "
+                "Use the same dataset and --num-users value for both runs."
+            )
+        for key in (
+            'dataset',
+            'vae_checkpoint_path',
+            'diffusion_model_path',
+            'training_timesteps',
+            'seed'
+        ):
+            if baseline_results.get(key) != results_metadata[key]:
+                raise ValueError(
+                    f"Paired comparison requires matching {key}; rerun the baseline "
+                    "with this evaluator if its metadata is missing."
+                )
     
     print(f"Loaded {len(test_users)} test users")
     
@@ -549,9 +649,10 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, baseline_results_
     diffusion.load_state_dict(torch.load(config['diffusion_model_path'], map_location=DEVICE))
     diffusion.eval()
     
-    # === Diffusion Schedule ===
-    global alphas, alphas_cumprod, betas
-    betas = torch.linspace(1e-4, 0.02, config['timesteps'], device=DEVICE)
+    # Keep the trained schedule fixed; inference_steps only controls timestep respacing.
+    betas = torch.linspace(
+        1e-4, 0.02, TRAINING_TIMESTEPS, device=DEVICE
+    )
     alphas = 1.0 - betas
     alphas_cumprod = torch.cumprod(alphas, dim=0)
     
@@ -592,8 +693,15 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, baseline_results_
         orig_top1 = item_id
         
         # Generate counterfactual embedding
-        cf_emb = sample_counterfactual_integrated_guidance(orig_emb, user_tensor, vae, diffusion, 
-                                                         config['guidance_lambda'], config['timesteps'])
+        cf_emb = sample_counterfactual_integrated_guidance(
+            orig_emb,
+            user_tensor,
+            vae,
+            diffusion,
+            guidance_lambda,
+            timestep_indices,
+            alphas_cumprod
+        )
         
         # Decode counterfactual embedding to get importance scores
         cf_preferences = decode_embedding(cf_emb, vae)
@@ -682,11 +790,12 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, baseline_results_
         print(f"{metric_name}: {mean_overall:.4f} +- {std_overall:.4f}")
 
     statistical_tests = None
-    if baseline_results_path is not None:
-        print(f"\nLoading baseline results from: {baseline_results_path}")
-        baseline_per_user_metrics = load_per_user_metrics_from_results(baseline_results_path)
-        statistical_tests = compute_welch_ttest(per_user_metrics, baseline_per_user_metrics)
-        print("Welch's t-test summary (overall across bins):")
+    if baseline_results is not None:
+        print(f"\nComparing against baseline results from: {baseline_results_path}")
+        statistical_tests = compute_paired_ttest(
+            per_user_metrics, baseline_results['per_user_metrics']
+        )
+        print("Paired t-test summary (overall across bins):")
         for metric_name in METRIC_NAMES:
             if metric_name in statistical_tests:
                 p_overall = statistical_tests[metric_name]['p_value_overall']
@@ -715,15 +824,16 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, baseline_results_
         'NEG_at_50': NEG_at_50 / num_users,
         'NEG_at_100': NEG_at_100 / num_users,
         'per_user_metrics': per_user_metrics,
+        'user_ids': user_indices,
+        **results_metadata,
         'mean_by_bin': means_by_bin,
         'std_by_bin': stds_by_bin,
         'statistical_tests': statistical_tests,
-        'statistical_test_name': "welch_ttest_independent" if statistical_tests is not None else None,
+        'statistical_test_name': "paired_ttest_rel" if statistical_tests is not None else None,
         'baseline_results_path': baseline_results_path
     }
     
-    # Use custom output file if provided, otherwise use config default
-    save_path = output_file if output_file is not None else config['results_file']
+    Path(save_path).parent.mkdir(parents=True, exist_ok=True)
     
     with open(save_path, 'wb') as f:
         pickle.dump(results, f)
@@ -737,11 +847,25 @@ if __name__ == "__main__":
     parser.add_argument('--num_users', type=int, default=None,
                        help='Number of users to evaluate (default: all users)')
     parser.add_argument('--baseline_results_path', type=str, default=None,
-                       help='Optional path to baseline results pickle for Welch t-test')
+                       help='Optional path to aligned baseline results for paired t-tests')
     parser.add_argument('--output_file', type=str, default=None,
-                       help='Optional custom output file path (default: from dataset config)')
+                       help='Optional custom output file path (default: unique dataset/parameter/seed path under results/diffusion_sweeps)')
+    parser.add_argument('--guidance-lambda', type=float, default=None,
+                       help='Guidance strength (default: dataset configuration)')
+    parser.add_argument('--inference-steps', type=int, default=None,
+                       help=f'Number of respaced sampling steps (1-{TRAINING_TIMESTEPS}; default: dataset configuration)')
+    parser.add_argument('--seed', type=int, default=0,
+                       help='Random seed for reproducible sampling (default: 0)')
     
     args = parser.parse_args()
     
     # Evaluate embedding diffusion for the specified dataset
-    evaluate_embedding_diffusion(args.dataset, args.num_users, args.baseline_results_path, args.output_file)
+    evaluate_embedding_diffusion(
+        args.dataset,
+        num_users=args.num_users,
+        baseline_results_path=args.baseline_results_path,
+        output_file=args.output_file,
+        guidance_lambda=args.guidance_lambda,
+        inference_steps=args.inference_steps,
+        seed=args.seed
+    )
