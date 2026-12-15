@@ -1,0 +1,172 @@
+/home/amir.reza/counterfactual/CFX-REC/cfx-recVenv/lib/python3.10/site-packages/scipy/stats/_axis_nan_policy.py:531: RuntimeWarning: Precision loss occurred in moment calculation due to catastrophic cancellation. This occurs when the data are nearly identical. Results may be unreliable.
+  res = hypotest_fun_out(*samples, **kwds)
+Starting embedding diffusion evaluation for ml1m dataset...
+Test data path: datasets/lxr-CE/ML1M/test_data_ML1M.csv
+VAE checkpoint path: checkpoints/recommenders/VAE/VAE_ML1M_4_28_128newbest.pt
+Diffusion model path: checkpoints/diffusionModels/diffusion_transformer_ml1m_best.pth
+User history dimension: 3381
+Training timesteps: 1000
+Sampling method: ddim
+Sampling steps: 10
+Guidance lambda: 3.0
+Loaded 100 test users
+Starting evaluation on 100 test users...
+Processing user 0/100
+User 0: orig_top1=664, new_top1=664, items_removed=[1100, 1605, 547, 2657, 2379, 1965, 2773, 2648, 1105, 2008, 2903, 1796, 1045, 766, 2551, 1086, 3003, 1968, 1727, 2424, 32, 2366], user_hist_len=220
+User 1: orig_top1=2944, new_top1=2944, items_removed=[2366, 954, 1090, 1269, 910, 2909, 3026, 547, 1648, 766], user_hist_len=106
+successful the user history is 30
+successful the user history is 29
+successful the user history is 254
+successful the user history is 50
+User 6: orig_top1=3356, new_top1=3356, items_removed=[2008, 2618, 2551], user_hist_len=36
+successful the user history is 34
+successful the user history is 72
+successful the user history is 64
+successful the user history is 47
+successful the user history is 49
+successful the user history is 223
+successful the user history is 225
+successful the user history is 21
+User 15: orig_top1=3029, new_top1=3029, items_removed=[3046], user_hist_len=6
+successful the user history is 159
+User 17: orig_top1=2424, new_top1=2424, items_removed=[489, 994, 559, 547, 1346, 719, 3046, 48, 2618, 759], user_hist_len=106
+successful the user history is 21
+successful the user history is 17
+User 20: orig_top1=1667, new_top1=1667, items_removed=[752, 998, 1086, 1063, 757], user_hist_len=53
+successful the user history is 121
+User 22: orig_top1=800, new_top1=800, items_removed=[2366, 752, 0, 1051, 2657, 998, 543, 1067, 759, 954, 1968, 757, 2008, 2478, 745, 755, 773, 909, 1063, 910, 1045, 771, 1119], user_hist_len=230
+successful the user history is 15
+successful the user history is 96
+successful the user history is 110
+successful the user history is 187
+successful the user history is 79
+successful the user history is 353
+User 29: orig_top1=269, new_top1=269, items_removed=[547, 2366], user_hist_len=24
+User 30: orig_top1=2424, new_top1=2424, items_removed=[994, 2895], user_hist_len=22
+User 31: orig_top1=2859, new_top1=2859, items_removed=[2631, 2366, 1105, 2379, 1067, 2478, 1572, 2657, 1068, 2424, 10, 1074, 2008, 798, 3056, 2019], user_hist_len=167
+successful the user history is 31
+User 33: orig_top1=897, new_top1=897, items_removed=[394, 1013], user_hist_len=27
+successful the user history is 284
+successful the user history is 116
+successful the user history is 13
+User 37: orig_top1=1022, new_top1=1022, items_removed=[1676, 1021, 1008, 996, 920, 719, 875, 1000, 1839, 930, 2504, 103, 998, 1010, 327, 544, 5, 236, 2169, 1089, 420, 1060, 1014, 1038, 547, 1020, 1339, 1068], user_hist_len=287
+successful the user history is 47
+successful the user history is 80
+successful the user history is 212
+User 41: orig_top1=1081, new_top1=1081, items_removed=[767, 489, 816, 236, 545], user_hist_len=55
+User 42: orig_top1=2723, new_top1=2723, items_removed=[3268, 2895, 3380, 99, 242, 2643, 3201, 547, 545, 2711, 489, 2008, 1346, 3046, 551, 2424, 1950, 290, 321, 3270, 1676, 1608, 1572, 2903, 1607, 1362, 2267, 328, 2823, 716], user_hist_len=303
+User 43: orig_top1=1446, new_top1=1446, items_removed=[998, 1089, 771, 1048, 2169, 31], user_hist_len=68
+User 44: orig_top1=1000, new_top1=1000, items_removed=[2476, 2295], user_hist_len=29
+successful the user history is 47
+successful the user history is 608
+User 47: orig_top1=1097, new_top1=1097, items_removed=[489, 1668, 547, 1061, 984, 290, 559, 924], user_hist_len=85
+successful the user history is 44
+successful the user history is 224
+successful the user history is 63
+successful the user history is 112
+User 52: orig_top1=1303, new_top1=1303, items_removed=[0, 1968, 543, 1063], user_hist_len=44
+successful the user history is 89
+successful the user history is 22
+successful the user history is 88
+successful the user history is 302
+successful the user history is 50
+successful the user history is 33
+successful the user history is 131
+successful the user history is 37
+successful the user history is 82
+successful the user history is 118
+successful the user history is 207
+User 64: orig_top1=3127, new_top1=3127, items_removed=[489, 1068], user_hist_len=26
+successful the user history is 122
+User 66: orig_top1=2023, new_top1=2023, items_removed=[2379, 2366, 998, 1572, 1727, 1269, 3026, 2019, 1928, 1068, 1310, 547, 3056, 103, 766], user_hist_len=151
+successful the user history is 514
+successful the user history is 136
+User 69: orig_top1=1751, new_top1=1751, items_removed=[998, 2008, 1089, 1310, 2551, 2295, 2169, 103], user_hist_len=80
+successful the user history is 77
+successful the user history is 39
+User 72: orig_top1=290, new_top1=290, items_removed=[0], user_hist_len=18
+User 73: orig_top1=290, new_top1=290, items_removed=[996, 2424, 1420, 719], user_hist_len=43
+User 74: orig_top1=2424, new_top1=2424, items_removed=[1676], user_hist_len=9
+successful the user history is 86
+successful the user history is 18
+successful the user history is 160
+successful the user history is 27
+successful the user history is 99
+successful the user history is 309
+User 81: orig_top1=2686, new_top1=2686, items_removed=[2339, 1310, 442, 2662, 544, 1307, 547, 420, 2169, 327], user_hist_len=105
+successful the user history is 21
+successful the user history is 87
+User 84: orig_top1=3168, new_top1=3168, items_removed=[3203], user_hist_len=15
+successful the user history is 204
+successful the user history is 33
+User 87: orig_top1=2424, new_top1=2424, items_removed=[994], user_hist_len=19
+User 88: orig_top1=756, new_top1=756, items_removed=[719, 2424, 2981, 1394, 994, 489, 1029, 1033, 1067, 1105, 1021, 3017, 2909, 2437], user_hist_len=148
+successful the user history is 10
+User 90: orig_top1=1063, new_top1=1063, items_removed=[1105], user_hist_len=17
+successful the user history is 352
+successful the user history is 226
+User 93: orig_top1=2559, new_top1=2559, items_removed=[1339, 1420, 290, 547, 1676, 269, 2340, 103, 2515, 1172, 420, 2169, 2711, 1013, 2770, 2627, 2643, 2774], user_hist_len=187
+User 94: orig_top1=241, new_top1=241, items_removed=[1173, 998, 2366, 1965, 2857], user_hist_len=52
+User 95: orig_top1=2008, new_top1=2008, items_removed=[0, 2657], user_hist_len=24
+successful the user history is 192
+successful the user history is 98
+successful the user history is 25
+successful the user history is 54
+
+=== Embedding Diffusion Evaluation Results ===
+Number of users evaluated: 100
+Dataset: ML1M, Recommender: VAE
+
+Average Metrics:
+DEL: 0.0073
+INS: 0.0168
+NDCG: 0.2796
+POS@1: 0.1636
+POS@5: 0.3227
+POS@10: 0.4245
+POS@20: 0.5255
+POS@50: 0.6373
+POS@100: 0.7218
+NEG@1: 0.4118
+NEG@5: 0.5973
+NEG@10: 0.6727
+NEG@20: 0.7382
+NEG@50: 0.8245
+NEG@100: 0.8691
+
+Mean +- Std (overall across bins, computed on per-user averages):
+DEL: 0.0073 +- 0.0072
+INS: 0.0168 +- 0.0129
+NDCG: 0.2796 +- 0.1782
+POS_at_1: 0.1636 +- 0.1392
+POS_at_5: 0.3227 +- 0.2313
+POS_at_10: 0.4245 +- 0.2482
+POS_at_20: 0.5255 +- 0.2349
+POS_at_50: 0.6373 +- 0.2229
+POS_at_100: 0.7218 +- 0.2075
+NEG_at_1: 0.4118 +- 0.2879
+NEG_at_5: 0.5973 +- 0.3014
+NEG_at_10: 0.6727 +- 0.2732
+NEG_at_20: 0.7382 +- 0.2503
+NEG_at_50: 0.8245 +- 0.1990
+NEG_at_100: 0.8691 +- 0.1595
+
+Loading baseline results from: results/diffusion_sweeps/ml1m_ddpm_100.pkl
+Welch's t-test summary (overall across bins):
+DEL: p=9.056e-02, mean_diff=-0.001800, cohen_d=-0.2405
+INS: p=1.020e-03, mean_diff=0.005513, cohen_d=0.4719
+NDCG: p=3.364e-05, mean_diff=-0.111475, cohen_d=-0.6004
+POS_at_1: p=1.654e-03, mean_diff=-0.071818, cohen_d=-0.4515
+POS_at_5: p=8.457e-06, mean_diff=-0.150000, cohen_d=-0.6467
+POS_at_10: p=7.800e-05, mean_diff=-0.135455, cohen_d=-0.5707
+POS_at_20: p=2.640e-05, mean_diff=-0.133636, cohen_d=-0.6089
+POS_at_50: p=6.835e-06, mean_diff=-0.130909, cohen_d=-0.6547
+POS_at_100: p=1.644e-04, mean_diff=-0.100909, cohen_d=-0.5440
+NEG_at_1: p=1.792e-05, mean_diff=0.154545, cohen_d=0.6237
+NEG_at_5: p=6.199e-05, mean_diff=0.164545, cohen_d=0.5790
+NEG_at_10: p=5.793e-05, mean_diff=0.158182, cohen_d=0.5812
+NEG_at_20: p=1.475e-04, mean_diff=0.143636, cohen_d=0.5474
+NEG_at_50: p=2.270e-04, mean_diff=0.127273, cohen_d=0.5321
+NEG_at_100: p=1.681e-03, mean_diff=0.091818, cohen_d=0.4514
+
+Results saved to: results/diffusion_sweeps/ml1m_ddim10_100.pkl

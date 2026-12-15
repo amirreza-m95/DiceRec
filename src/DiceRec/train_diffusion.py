@@ -4,6 +4,10 @@ from pathlib import Path
 import argparse
 from diffusion_model import DiffusionMLP
 from diffusion_model import TransformerDiffusionModel
+from diffusion_sampling import (
+    DEFAULT_DIFFUSION_TIMESTEPS,
+    build_diffusion_schedule,
+)
 
 # === DATASET CONFIGURATIONS ===
 DATASET_CONFIGS = {
@@ -47,7 +51,7 @@ DATASET_CONFIGS = {
 
 # === GLOBAL CONFIGURATION ===
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-TIMESTEPS = 1000  # Number of diffusion steps
+TIMESTEPS = DEFAULT_DIFFUSION_TIMESTEPS
 BATCH_SIZE = 128
 EPOCHS = 500
 LEARNING_RATE = 1e-3
@@ -97,9 +101,8 @@ def train_diffusion(dataset_name):
     
     # === Diffusion Schedule ===
     # Standard DDPM linear noise schedule
-    betas = torch.linspace(1e-4, 0.02, TIMESTEPS, device=DEVICE)
+    betas, alphas_cumprod = build_diffusion_schedule(TIMESTEPS, DEVICE)
     alphas = 1.0 - betas
-    alphas_cumprod = torch.cumprod(alphas, dim=0)
     sqrt_alphas_cumprod = torch.sqrt(alphas_cumprod)
     sqrt_one_minus_alphas_cumprod = torch.sqrt(1.0 - alphas_cumprod)
     

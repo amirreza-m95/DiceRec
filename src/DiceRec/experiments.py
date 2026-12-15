@@ -11,6 +11,12 @@ import argparse
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'LXR')))
 from recommenders_architecture import VAE
 from diffusion_model import DiffusionMLP, TransformerDiffusionModel
+from diffusion_sampling import (
+    DEFAULT_DDIM_STEPS,
+    DEFAULT_DIFFUSION_TIMESTEPS,
+    build_diffusion_schedule,
+    sample_counterfactual_integrated_guidance,
+)
 
 # === DATASET CONFIGURATIONS ===
 DATASET_CONFIGS = {
@@ -20,7 +26,9 @@ DATASET_CONFIGS = {
         'diffusion_model_path': 'checkpoints/diffusionModels/diffusion_transformer_ml1m_best.pth',
         'results_file': 'checkpoints/embeddings/user_embeddings_ml1m.npy',
         'user_history_dim': 3381,
-        'timesteps': 120,
+        'training_timesteps': DEFAULT_DIFFUSION_TIMESTEPS,
+        'sampling_method': 'ddim',
+        'sampling_steps': DEFAULT_DDIM_STEPS,
         'guidance_lambda': 3.0,
         'model_type': 'transformer',
         'model_config': {
@@ -37,7 +45,9 @@ DATASET_CONFIGS = {
         'diffusion_model_path': 'checkpoints/diffusionModels/diffusion_transformer_pinterest_best_sep11_loss12.pth',
         'results_file': 'checkpoints/embeddings/user_embeddings_pinterest.npyl',
         'user_history_dim': 9362,
-        'timesteps': 30,
+        'training_timesteps': DEFAULT_DIFFUSION_TIMESTEPS,
+        'sampling_method': 'ddim',
+        'sampling_steps': DEFAULT_DDIM_STEPS,
         'guidance_lambda': 3.0,
         'model_type': 'transformer',
         'model_config': {
@@ -54,7 +64,9 @@ DATASET_CONFIGS = {
         'diffusion_model_path': 'checkpoints/diffusionModels/diffusion_transformer_yahoo_best.pth',
         'results_file': 'embedding_diffusion_eval_results_yahoo.pkl',
         'user_history_dim': 4604,
-        'timesteps': 100,
+        'training_timesteps': DEFAULT_DIFFUSION_TIMESTEPS,
+        'sampling_method': 'ddim',
+        'sampling_steps': DEFAULT_DDIM_STEPS,
         'guidance_lambda': 2.5,
         'model_type': 'transformer',
         'model_config': {
@@ -210,68 +222,6 @@ def recommender_run(user_tensor, recommender, item_tensor, item_id):
     with torch.no_grad():
         scores = recommender(user_tensor.unsqueeze(0)).squeeze(0)
         return scores[item_id]
-
-def sample_counterfactual_integrated_guidance(orig_embedding, orig_profile, vae, diffusion, guidance_lambda, timesteps):
-    """
-    Generate counterfactual embedding with guidance integrated into the diffusion process.
-    This approach modifies the noise prediction to incorporate guidance directly.
-    
-    Args:
-        orig_embedding: torch.Tensor (EMBEDDING_DIM,)
-        orig_profile: torch.Tensor (USER_HISTORY_DIM,)
-        vae: VAE model
-        diffusion: Diffusion model
-        guidance_lambda: float
-        timesteps: int
-    Returns:
-        torch.Tensor: counterfactual embedding (EMBEDDING_DIM,)
-    """
-    x = orig_embedding.clone().detach().unsqueeze(0)
-    
-    for t in reversed(range(timesteps)):
-        t_tensor = torch.full((1,), t, dtype=torch.long, device=DEVICE)
-        
-        # Get base noise prediction
-        with torch.no_grad():
-            base_noise_pred = diffusion(x, t_tensor)
-        
-        # Apply guidance by modifying the noise prediction
-        x.requires_grad_(True)
-        
-        # Get current preferences
-        cf_preferences = decode_embedding(x.squeeze(0), vae)
-        user_items = torch.where(orig_profile == 1)[0]
-        
-        # Find top-1 recommendation (excluding user items)
-        cf_preferences_masked = cf_preferences.clone()
-        cf_preferences_masked[user_items] = float('-inf')
-        top1_idx = torch.argmax(cf_preferences_masked)
-        
-        # Create guidance loss
-        guidance_loss = guidance_lambda * cf_preferences[top1_idx]
-        
-        # Compute gradient with respect to the embedding
-        grad = torch.autograd.grad(guidance_loss, x)[0]
-        
-        # Modify noise prediction to incorporate guidance
-        # This is the key insight: we modify the noise prediction, not the embedding directly
-        guided_noise_pred = base_noise_pred - guidance_lambda * grad
-        
-        # Apply the guided noise prediction
-        alpha_t = alphas[t]
-        alpha_cumprod_t = alphas_cumprod[t]
-        
-        if t > 0:
-            noise = torch.randn_like(x)
-        else:
-            noise = torch.zeros_like(x)
-        
-        coef1 = 1.0 / torch.sqrt(alpha_t)
-        coef2 = (1.0 - alpha_t) / torch.sqrt(1.0 - alpha_cumprod_t)
-        x = coef1 * (x - coef2 * guided_noise_pred) + torch.sqrt(betas[t]) * noise
-        x = x.detach()
-        
-    return x.squeeze(0)
 
 def single_user_metrics_embedding_diffusion(user_vector, user_tensor, item_id, cf_embedding, vae, recommender, user_history_dim):
     """
@@ -615,7 +565,13 @@ def oneByOneUntil20p_single_user_metrics_embedding_diffusion(user_vector, user_t
     
     return res
 
-def evaluate_embedding_diffusion(dataset_name, num_users=None, evaluation_method='binned'):
+def evaluate_embedding_diffusion(
+    dataset_name,
+    num_users=None,
+    evaluation_method='binned',
+    sampling_method=None,
+    sampling_steps=None,
+):
     """
     Main evaluation loop for a specific dataset.
     Args:
@@ -627,6 +583,10 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, evaluation_method
         raise ValueError(f"Dataset '{dataset_name}' not supported. Available datasets: {list(DATASET_CONFIGS.keys())}")
     
     config = DATASET_CONFIGS[dataset_name]
+    if sampling_method is None:
+        sampling_method = config['sampling_method']
+    if sampling_steps is None:
+        sampling_steps = config['sampling_steps']
     
     print(f"Starting embedding diffusion evaluation for {dataset_name} dataset...")
     print(f"Evaluation method: {evaluation_method}")
@@ -634,7 +594,9 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, evaluation_method
     print(f"VAE checkpoint path: {config['vae_checkpoint_path']}")
     print(f"Diffusion model path: {config['diffusion_model_path']}")
     print(f"User history dimension: {config['user_history_dim']}")
-    print(f"Timesteps: {config['timesteps']}")
+    print(f"Training timesteps: {config['training_timesteps']}")
+    print(f"Sampling method: {sampling_method}")
+    print(f"Sampling steps: {sampling_steps if sampling_method == 'ddim' else config['training_timesteps']}")
     print(f"Guidance lambda: {config['guidance_lambda']}")
     
     # === Load test data ===
@@ -658,10 +620,9 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, evaluation_method
     diffusion.eval()
     
     # === Diffusion Schedule ===
-    global alphas, alphas_cumprod, betas
-    betas = torch.linspace(1e-4, 0.02, config['timesteps'], device=DEVICE)
-    alphas = 1.0 - betas
-    alphas_cumprod = torch.cumprod(alphas, dim=0)
+    betas, alphas_cumprod = build_diffusion_schedule(
+        config['training_timesteps'], DEVICE
+    )
     
     # Initialize metric arrays based on evaluation method
     if evaluation_method == 'binned':
@@ -741,8 +702,17 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, evaluation_method
         orig_top1 = item_id
         
         # Generate counterfactual embedding
-        cf_emb = sample_counterfactual_integrated_guidance(orig_emb, user_tensor, vae, diffusion, 
-                                                         config['guidance_lambda'], config['timesteps'])
+        cf_emb = sample_counterfactual_integrated_guidance(
+            orig_emb,
+            user_tensor,
+            vae,
+            diffusion,
+            config['guidance_lambda'],
+            betas,
+            alphas_cumprod,
+            sampling_method,
+            sampling_steps,
+        )
         
         # Decode counterfactual embedding to get importance scores
         cf_preferences = decode_embedding(cf_emb, vae)
@@ -1155,6 +1125,11 @@ def evaluate_embedding_diffusion(dataset_name, num_users=None, evaluation_method
         extension = results_filename.rsplit('.', 1)[1] if '.' in results_filename else 'pkl'
         results_filename = f"{base_name}_onebyoneuntil20p.{extension}"
     
+    results['sampling_config'] = {
+        'method': sampling_method,
+        'steps': sampling_steps if sampling_method == 'ddim' else config['training_timesteps'],
+        'training_timesteps': config['training_timesteps'],
+    }
     with open(results_filename, 'wb') as f:
         pickle.dump(results, f)
     print(f"\nResults saved to: {results_filename}")
@@ -1169,8 +1144,18 @@ if __name__ == "__main__":
     parser.add_argument('--evaluation_method', type=str, default='binned',
                        choices=['binned', 'onebyone', 'onebyoneuntil20p'],
                        help='Evaluation method: binned (10%% increments), onebyone (item-by-item removal), or onebyoneuntil20p (item-by-item removal up to 20%% of user history) (default: binned)')
+    parser.add_argument('--sampling_method', choices=['ddim', 'ddpm'], default=None,
+                       help='Sampling method (default: dataset configuration)')
+    parser.add_argument('--sampling_steps', type=int, default=None,
+                       help='Number of DDIM steps (default: dataset configuration)')
     
     args = parser.parse_args()
     
     # Evaluate embedding diffusion for the specified dataset
-    evaluate_embedding_diffusion(args.dataset, args.num_users, args.evaluation_method) 
+    evaluate_embedding_diffusion(
+        args.dataset,
+        args.num_users,
+        args.evaluation_method,
+        args.sampling_method,
+        args.sampling_steps,
+    )
